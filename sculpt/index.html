@@ -155,17 +155,17 @@ function handStep(t,dt){
   const rect=coverRect(video,W(),H());
   if(land&&freshFrame(video,vf)){try{HT.update(land.detectForVideo(video,t),rect,t);}catch(e){console.warn(e);}}
   const hands=HT.list;let drawing=false,maxSpd=0,hy=H()/2;
-  const pinching=hands.filter(h=>h.pinch);
+  const ep=h=>h.pinch&&!h.fist,pinching=hands.filter(ep);
   for(const h of hands){
-    if(h.pinch&&!h.was){h.was=true;h.block=pinching.length>1;if(!h.block){h.stroke=newStroke();S.strokes.push(h.stroke);h.size0=h.size;h.sizeS=h.size;h.dp=h.pp;}}
-    else if(!h.pinch&&h.was){h.was=false;h.block=false;if(h.stroke){commit(h.stroke);h.stroke=null;}}
-    if(h.pinch&&h.stroke&&!h.block){
+    if(ep(h)&&!h.was){h.was=true;h.block=pinching.length>1;if(!h.block){h.stroke=newStroke();S.strokes.push(h.stroke);h.size0=h.size;h.sizeS=h.size;h.dp=h.pp;}}
+    else if(!ep(h)&&h.was){h.was=false;h.block=false;if(h.stroke){commit(h.stroke);h.stroke=null;}}
+    if(ep(h)&&h.stroke&&!h.block){
       h.sizeS=lerp(h.sizeS,h.size,.18);h.dp={x:lerp(h.dp.x,h.pp.x,.55),y:lerp(h.dp.y,h.pp.y,.55)};
       const dz=S.depth?clamp((h.size0/h.sizeS-1)*700,-520,520):0;
       const spd=h.lastDp?Math.hypot(h.dp.x-h.lastDp.x,h.dp.y-h.lastDp.y)/dt:0;h.spd=lerp(h.spd||0,spd,.3);h.lastDp={...h.dp};
       extend(h.stroke,h.dp.x,h.dp.y,dz,h.spd);drawing=true;if(h.spd>maxSpd){maxSpd=h.spd;hy=h.dp.y;}
     }
-    if(h.fist&&!h.pinch&&t-h.gestT>140&&h.prevPalm){const dx=h.palm.x-h.prevPalm.x,dy=h.palm.y-h.prevPalm.y;nudge(-dx*K,dy*K,0,dt);}
+    if(h.fist&&t-h.gestT>140&&h.prevPalm){const dx=h.palm.x-h.prevPalm.x,dy=h.palm.y-h.prevPalm.y;nudge(-dx*K,dy*K,0,dt);}
     h.prevPalm=h.palm;
   }
   if(pinching.length>=2){

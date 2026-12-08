@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Catch the Rain · air lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@1,9..144,600&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../lib/air.css">
+<style>
+/* VOICE: a quiet window seat in the monsoon — poetic, cinematic, a little playful
+   IDEA: weather that finally notices you are standing in it
+   PICTURE: your own silhouette with rain streaming off the shoulders, sand piling on your head
+   COLOUR+TYPE: storm-blue night per mode (sand gold, snow ice, petal pink); Fraunces italic title
+   LAYOUT: full-bleed stage, weather picker top-right, sliders and toggles along the bottom */
+:root{color-scheme:dark;--a:#5fb8ff;--b:#cfe8ff;--bg:#060b14;--tint:#06101f;--title:italic 600 42px/1 Fraunces,serif}
+body[data-mode=rain]{--a:#5fb8ff;--tint:#04101f;--vf:saturate(.55) brightness(.78) contrast(1.12) hue-rotate(-8deg)}
+body[data-mode=sand]{--a:#f2c46d;--tint:#1d1206;--vf:sepia(.35) saturate(1.15) brightness(.9)}
+body[data-mode=snow]{--a:#cfe8ff;--tint:#0b1626;--vf:saturate(.45) brightness(1.02) contrast(.95)}
+body[data-mode=petals]{--a:#ff9ec7;--tint:#1f0a18;--vf:saturate(1.08) brightness(.95)}
+body:not([data-mode=rain]) .rainonly{display:none!important}
+</style>
+</head>
+<body data-mode="rain">
+<video class="cam" id="v" playsinline muted></video>
+<div class="shade"></div>
+<canvas class="stage" id="c"></canvas>
+
+<header class="top">
+  <h1>Catch the <em>Rain</em></h1>
+  <div class="row"><span class="pill"><i></i><span id="st">press start</span></span><a class="back" href="../">← air lab</a></div>
+</header>
+
+<div class="side">
+  <div class="seg" id="modes" role="group" aria-label="weather">
+    <button class="btn on" data-m="rain">rain</button>
+    <button class="btn" data-m="sand">sand</button>
+    <button class="btn" data-m="snow">snow</button>
+    <button class="btn" data-m="petals">petals</button>
+  </div>
+</div>
+
+<nav class="bar">
+  <label class="btn rng">amount <input id="amt" type="range" min="0.1" max="1" step="0.05" value="0.6" aria-label="amount"></label>
+  <label class="btn rng">wind <input id="wind" type="range" min="-1" max="1" step="0.05" value="0.15" aria-label="wind"></label>
+  <button class="btn on rainonly" id="bThunder" title="T">thunder: on</button>
+  <button class="btn on" id="bGlow" title="O">outline: on</button>
+  <button class="btn" id="bClear" title="C">clear</button>
+  <label class="btn rng camonly">dim <input id="dimR" type="range" min="0" max="0.9" step="0.05" value="0.35" aria-label="camera dimming"></label>
+  <button class="btn" id="bSnd">sound: on</button>
+  <button class="btn" id="bHelp" aria-label="how to play">?</button>
+</nav>
+
+<div class="ov" id="start">
+  <div class="card">
+    <h2 style="font:var(--title)">Catch the <span style="color:var(--a)">Rain</span></h2>
+    <p class="lead">Your whole body becomes part of the weather. Rain runs off your shoulders and drips from your fingers, sand piles on your head, snow settles in your palms.</p>
+    <ul class="how">
+      <li><b>stand back</b>Step back so the camera sees your head, shoulders and hands. Plain background, good light.</li>
+      <li><b>catch</b>Cup your hands, hold out an arm, tilt your head. Lift your arms quickly to fling sand into the air.</li>
+      <li><b>four weathers</b>Monsoon rain with thunder, pouring sand, settling snow, drifting sakura petals.</li>
+      <li><b>build</b>Drag on the screen to paint glass shelves that catch things too. Right-drag erases.</li>
+    </ul>
+    <div class="go pre">
+      <button class="btn p" id="goCam">start with camera</button>
+      <button class="btn" id="goMouse">use mouse / touch</button>
+    </div>
+    <div class="go post"><button class="btn p" id="goBack">back outside</button></div>
+    <p class="small keys">No camera? A statue stands in for you and your mouse is an umbrella. Keys: <kbd>1</kbd>–<kbd>4</kbd> weather · <kbd>T</kbd> thunder · <kbd>O</kbd> outline · <kbd>C</kbd> clear.</p>
+  </div>
+</div>
+
+<script type="module">
+import {$,$$,now,clamp,lerp,rand,pick,hexA,coverRect,stage,loop,createAudio,tone,noiseHit,noiseBed,toast,status,startCard,setupVision,keys,midiHz} from '../lib/air.js';
+{
+const cv=$('#c'),video=$('#v'),hooks={},S0=stage(cv,{maxDpr:1.5,onResize:()=>hooks.resize&&hooks.resize()}),ctx=S0.ctx;
+const W=()=>S0.W,H=()=>S0.H;
+const S={mode:'rain',amt:.6,wind:.15,thunder:true,glow:true,sound:true,cam:false};
+
+/* ================= grid ================= */
+let CS=6,GW=0,GH=0,body,paint,solid,conf,wet,grain,shade,cellMap=null,mapKey='';
+function initGrid(){CS=clamp(Math.round(Math.min(W(),H())/125),4,8);GW=Math.ceil(W()/CS);GH=Math.ceil(H()/CS);const n=GW*GH;
+  body=new Uint8Array(n);paint=new Uint8Array(n);solid=new Uint8Array(n);conf=new Float32Array(n);wet=new Float32Array(n);grain=new Uint8Array(n);shade=new Uint8Array(n);cellMap=null;mapKey='';img=null;}
+const cellOf=(x,y)=>{const i=x/CS|0,j=y/CS|0;return(i<0||j<0||i>=GW||j>=GH)?-1:j*GW+i;};
+const solidAt=(x,y)=>{if(y>=floorY())return true;const c=cellOf(x,y);return c>=0&&solid[c]===1;};
+let barH=70;const floorY=()=>H()-barH-14;
+function measure(){const b=$('.bar');barH=b?b.offsetHeight:70;}
+hooks.resize=()=>{measure();initGrid();buildStatue();};
+/* outward normal from the 5x5 neighbourhood of solid cells */
+function normalAt(x,y){const ci=x/CS|0,cj=y/CS|0;let sx=0,sy=0;
+  for(let dj=-2;dj<=2;dj++)for(let di=-2;di<=2;di++){const i=ci+di,j=cj+dj;let s=0;if(j>=GH||(j+1)*CS>=floorY())s=1;else if(i>=0&&j>=0&&i<GW)s=solid[j*GW+i];if(s){sx+=di;sy+=dj;}}
+  const l=Math.hypot(sx,sy);return l<1e-6?{x:0,y:-1}:{x:-sx/l,y:-sy/l};}
+
+/* ================= body: camera mask or statue ================= */
+let seg=null,mask=null,mw=0,mh=0,invVotes=0,invFrames=0,invert=false,maskT=0;const vf={vt:-1};
+function segStep(t){
+  if(!seg||!video.srcObject||video.readyState<2||video.currentTime===vf.vt)return;vf.vt=video.currentTime;
+  try{seg.segmentForVideo(video,t,res=>{const m=res.confidenceMasks;if(!m||!m.length)return;const mk=m.length>1?m[m.length-1]:m[0];const a=mk.getAsFloat32Array();
+    if(!mask||mask.length!==a.length)mask=new Float32Array(a.length);mask.set(a);mw=mk.width;mh=mk.height;maskT=t;
+    if(invFrames<20){invFrames++;let c=0,cn=0,e=0,en=0;for(let j=0;j<mh;j+=4)for(let i=0;i<mw;i+=4){const v=a[j*mw+i],edge=i<mw*.08||i>mw*.92||j<mh*.06;const cen=Math.abs(i-mw/2)<mw*.15&&j>mh*.3&&j<mh*.8;if(edge){e+=v;en++;}if(cen){c+=v;cn++;}}
+      if(en&&cn&&e/en>c/cn+.15)invVotes++;invert=invVotes>invFrames/2;}});}catch(e){console.warn(e);}
+}
+function buildBodyFromMask(){if(!mask)return;const r=coverRect(video,W(),H()),key=[GW,GH,mw,mh,r.vw,r.vh,W(),H()].join();
+  if(key!==mapKey){mapKey=key;cellMap=new Int32Array(GW*GH);for(let j=0;j<GH;j++)for(let i=0;i<GW;i++){const sx=(i+.5)*CS,sy=(j+.5)*CS,u=1-(sx-r.ox)/r.dw,v=(sy-r.oy)/r.dh;cellMap[j*GW+i]=(u<0||u>=1||v<0||v>=1)?-1:((v*mh|0)*mw+(u*mw|0));}}
+  for(let c=0,n=GW*GH;c<n;c++){const k=cellMap[c];let v=k<0?0:mask[k];if(invert)v=1-v;conf[c]=conf[c]*.35+v*.65;body[c]=conf[c]>.5?1:0;}}
+let statue=null;
+function buildStatue(){statue=new Uint8Array(GW*GH);const cx=W()*.5,hy=floorY()-H()*.42,hr=Math.min(W(),H())*.105,sy=floorY()+H()*.06,rx=Math.min(W()*.3,H()*.42),ry=H()*.3;
+  for(let j=0;j<GH;j++)for(let i=0;i<GW;i++){const x=(i+.5)*CS,y=(j+.5)*CS;let s=((x-cx)/hr)**2+((y-hy)/(hr*1.18))**2<1;if(!s&&Math.abs(x-cx)<hr*.45&&y>hy&&y<hy+hr*1.8)s=true;if(!s&&y<sy&&((x-cx)/rx)**2+((y-sy)/ry)**2<1)s=true;
+    if(!s){const hx=cx+rx*.92,hy2=floorY()-H()*.36;if(Math.hypot(x-hx,(y-hy2)*1.6)<hr*.55||(Math.abs(x-hx-hr*.1)<hr*.2&&y>hy2&&y<sy-ry*.2))s=true;}
+    statue[j*GW+i]=s?1:0;}}
+function drawStatue(){const cx=W()*.5,hy=floorY()-H()*.42,hr=Math.min(W(),H())*.105,sy=floorY()+H()*.06,rx=Math.min(W()*.3,H()*.42),ry=H()*.3;
+  const g=ctx.createLinearGradient(0,hy-hr,0,floorY());g.addColorStop(0,'#2b3a55');g.addColorStop(1,'#141c2c');ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(cx,hy,hr,hr*1.18,0,0,7);ctx.fill();ctx.fillRect(cx-hr*.45,hy,hr*.9,hr*1.8);
+  ctx.beginPath();ctx.ellipse(cx,sy,rx,ry,0,Math.PI,0);ctx.fill();const hx=cx+rx*.92,hy2=floorY()-H()*.36;ctx.beginPath();ctx.ellipse(hx,hy2,hr*.55,hr*.55/1.6,0,0,7);ctx.fill();ctx.fillRect(hx-hr*.1,hy2,hr*.4,sy-ry*.2-hy2);}
+
+/* ================= particles ================= */
+const MAX=5000;const px=new Float32Array(MAX),py=new Float32Array(MAX),vx=new Float32Array(MAX),vy=new Float32Array(MAX),st=new Uint8Array(MAX),lf=new Float32Array(MAX),rot=new Float32Array(MAX),sz=new Float32Array(MAX);let N=0;
+// st: 0 falling, 1 runner (rain), 2 resting petal, 3 flying grain
+function spawn(x,y,ux,uy,s=0,life=9,size=1){if(N>=MAX)return -1;const i=N++;px[i]=x;py[i]=y;vx[i]=ux;vy[i]=uy;st[i]=s;lf[i]=life;rot[i]=rand(0,6.28);sz[i]=size;return i;}
+function kill(i){N--;px[i]=px[N];py[i]=py[N];vx[i]=vx[N];vy[i]=vy[N];st[i]=st[N];lf[i]=lf[N];rot[i]=rot[N];sz[i]=sz[N];}
+const splash=[];const ripples=[];
+function target(){return{rain:2600,sand:520,snow:1400,petals:420}[S.mode]*S.amt;}
+function fallingCount(){let n=0;for(let i=0;i<N;i++)if(st[i]===0)n++;return n;}
+let spoutT=0;
+function emit(dt){const tgt=target(),fc=fallingCount();let need=Math.min(tgt-fc,tgt*dt*(S.mode==='rain'?2.2:S.mode==='sand'?3:1.2));
+  for(let k=0;k<need;k++)emitOne(k);}
+function emitOne(k=0){{
+    if(S.mode==='rain')spawn(rand(-W()*.15,W()*1.15),rand(-H()*.3,-10),S.wind*260,rand(700,1000),0,9,rand(.7,1.3));
+    else if(S.mode==='sand'){spoutT+=.0007;const s=k%3,x=W()*(.2+.3*s)+Math.sin(spoutT*3+s*2)*W()*.12;spawn(x+rand(-14,14),rand(-30,-4),S.wind*80+rand(-15,15),rand(80,200),0,20,rand(0,255));}
+    else if(S.mode==='snow')spawn(rand(-W()*.1,W()*1.1),rand(-60,-4),S.wind*60,rand(40,90),0,30,rand(.7,1.6));
+    else spawn(rand(-W()*.1,W()*1.1),rand(-60,-4),S.wind*90+rand(-20,20),rand(50,110),0,30,rand(.8,1.4));}}
+const GRAV={rain:1700,sand:1300,snow:60,petals:70};
+let catches=0;
+function update(dt,t){
+  const g=GRAV[S.mode],wind=S.wind;
+  for(let i=N-1;i>=0;i--){lf[i]-=dt;if(lf[i]<=0){kill(i);continue;}
+    const s=st[i];
+    if(s===0||s===3){
+      if(S.mode==='rain'){vy[i]=Math.min(1300,vy[i]+g*dt);vx[i]+=(wind*260-vx[i])*dt*1.5;}
+      else if(S.mode==='sand'||s===3){vy[i]=Math.min(900,vy[i]+(s===3?1300:g)*dt);vx[i]+=(wind*90-vx[i])*dt*(s===3?.3:1);}
+      else if(S.mode==='snow'){vy[i]+=(55*sz[i]-vy[i])*dt;vx[i]+=(wind*70+Math.sin(t/900+i)*22-vx[i])*dt*1.2;}
+      else{vy[i]+=(70-vy[i])*dt;vx[i]+=(wind*90+Math.sin(t/700+i*1.3)*45-vx[i])*dt*1.5;rot[i]+=dt*(2+Math.sin(i))*1.3;}
+      const dx=vx[i]*dt,dy=vy[i]*dt,steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/(CS*.6)));let hit=false;
+      for(let k=0;k<steps;k++){const nx=px[i]+dx/steps,ny=py[i]+dy/steps;
+        const gc=cellOf(nx,ny);const blocked=solidAt(nx,ny)||((S.mode==='sand'||S.mode==='snow')&&gc>=0&&grain[gc]);
+        if(blocked){hit=true;impact(i,nx,ny,t);break;}px[i]=nx;py[i]=ny;}
+      if(!hit){if(py[i]>H()+20||px[i]<-W()*.3||px[i]>W()*1.3)kill(i);}
+      if(hit&&i<N&&st[i]===255)kill(i);}
+    else if(s===1){runner(i,dt);}
+    else if(s===2){// resting petal: fall when support disappears, bumped when body moves into it
+      const c=cellOf(px[i],py[i]);if(c>=0&&solid[c]){let k=0;while(k<12&&solidAt(px[i],py[i]-k*CS))k++;py[i]-=k*CS;st[i]=0;vy[i]=-rand(60,160);vx[i]=rand(-60,60);continue;}
+      if(!solidAt(px[i],py[i]+CS*1.2)){st[i]=0;vy[i]=10;continue;}
+      if(lf[i]<1.5){st[i]=1;lf[i]=2;}}
+  }
+  for(let k=splash.length-1;k>=0;k--){const p=splash[k];p.l-=dt;if(p.l<=0){splash.splice(k,1);continue;}p.vy+=1400*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;}
+  for(let k=ripples.length-1;k>=0;k--){const r=ripples[k];r.r+=dt*60;r.a-=dt*1.4;if(r.a<=0)ripples.splice(k,1);}
+}
+function impact(i,x,y,t){const floor=y>=floorY();
+  if(S.mode==='rain'){const n=normalAt(x,y),sp=Math.hypot(vx[i],vy[i]);
+    for(let k=0;k<(floor?2:3);k++){if(splash.length>900)break;const d=vx[i]*n.x+vy[i]*n.y;splash.push({x:px[i],y:py[i],vx:(vx[i]-2*d*n.x)*.18+rand(-60,60),vy:(vy[i]-2*d*n.y)*.18-rand(40,140),l:rand(.15,.35)});}
+    if(floor){if(Math.random()<.25&&ripples.length<60)ripples.push({x,r:2,a:.7});st[i]=255;return;}
+    const c=cellOf(x,y);if(c>=0)wet[c]=Math.min(1.5,wet[c]+.5);tapSound(x,y);catches++;
+    if(Math.random()<.32){st[i]=1;lf[i]=rand(.8,2.2);vx[i]=0;vy[i]=0;}else st[i]=255;return;}
+  if(S.mode==='sand'||S.mode==='snow'||st[i]===3){if(settle(px[i],py[i],S.mode==='snow'?2:1,sz[i]))catches+=floor?0:1;st[i]=255;if(!floor&&S.mode==='snow')chime(x,.15);if(S.mode==='sand'&&!floor)hiss.kick+=1;return;}
+  // petals
+  const n=normalAt(x,y);if(n.y<-.35){st[i]=2;lf[i]=rand(2.5,6);vx[i]=vy[i]=0;if(!floor){catches++;chime(x,.5);}}else{st[i]=1;lf[i]=rand(1,2);}}
+function settle(x,y,type,sh){let c=cellOf(x,y);if(c<0)return false;let k=0;while(k<10&&c>=GW&&(grain[c]||solid[c]||(c/GW|0)*CS+CS>floorY()+CS)){c-=GW;k++;}if(grain[c]||solid[c])return false;grain[c]=type;shade[c]=sh|0;return true;}
+function runner(i,dt){const n=normalAt(px[i],py[i]);let tx=-n.y,ty=n.x;if(ty<0){tx=-tx;ty=-ty;}
+  const spd=50+260*ty+(S.mode==='petals'?-20:0);px[i]+=tx*spd*dt+S.wind*10*dt;py[i]+=ty*spd*dt;
+  if(solidAt(px[i],py[i])){px[i]+=n.x*CS*.6;py[i]+=n.y*CS*.6;}
+  else if(!solidAt(px[i]-n.x*CS*1.4,py[i]-n.y*CS*1.4)){st[i]=0;vx[i]=tx*spd*.5;vy[i]=40;lf[i]=6;return;}// drip off the edge
+  else{px[i]-=n.x*CS*.15;py[i]-=n.y*CS*.15;}
+  const c=cellOf(px[i],py[i]);if(c>=0)wet[c]=Math.min(1.5,wet[c]+dt*2.5);
+  if(lf[i]<.05){st[i]=0;vy[i]=30;vx[i]=tx*30;lf[i]=6;}}
+/* cellular automaton for settled sand / snow */
+let flip=false;
+function caStep(){flip=!flip;const fy=floorY();let moving=0;
+  for(let j=GH-2;j>=0;j--){const row=j*GW,below=row+GW,belowFloor=(j+2)*CS>fy;
+    for(let q=0;q<GW;q++){const i=flip?q:GW-1-q,c=row+i,g=grain[c];if(!g)continue;
+      if(body[c]||paint[c]){// body moved into the grain: fling it
+        const x=(i+.5)*CS,y=(j+.5)*CS;const p=spawn(x,y-CS,rand(-120,120),-rand(180,520),3,6,shade[c]);if(p>=0)sz[p]=shade[c];grain[c]=0;continue;}
+      if(belowFloor)continue;
+      const b=below+i;if(!grain[b]&&!solid[b]){if(g===2&&Math.random()<.5)continue;grain[b]=g;shade[b]=shade[c];grain[c]=0;moving++;continue;}
+      const dir=Math.random()<.5?-1:1;if(g===2&&Math.random()<.85)continue;
+      for(const d of[dir,-dir]){const ii=i+d;if(ii<0||ii>=GW)continue;const bb=below+ii,sd=row+ii;if(!grain[bb]&&!solid[bb]&&!grain[sd]&&!solid[sd]){grain[bb]=g;shade[bb]=shade[c];grain[c]=0;moving++;break;}}}}
+  return moving;}
+function drainFloor(){// keep floor piles from burying everything: tall columns sink into the ground
+  const limit=Math.floor(H()*.16/CS),jb=Math.floor(floorY()/CS)-1;for(let i=0;i<GW;i++){let h=0;for(let j=jb;j>=0&&grain[j*GW+i];j--)h++;if(h>limit){const k=Math.min(4,1+((h-limit)/6|0));for(let j=jb;j>jb-k;j--)grain[j*GW+i]=0;}}
+  if(Math.random()<.08){const j=Math.floor(floorY()/CS)-1;for(let i=0;i<GW;i++)if(Math.random()<.04)grain[j*GW+i]=0;}}
+
+/* ================= audio ================= */
+let A=null,bed=null,hiss=null;const lastS={};
+function initAudio(){if(A)return;A=createAudio({reverb:.3,volume:.9});bed=noiseBed(A,{buf:'pink',filter:'lowpass',f:2600,q:.4});hiss=noiseBed(A,{buf:'white',filter:'bandpass',f:5200,q:.9});hiss.kick=0;}
+function once(k,ms,fn){if(!A||!S.sound)return;const t=now();if(t-(lastS[k]||0)<ms)return;lastS[k]=t;fn();}
+const tapSound=(x,y)=>once('tap'+(Math.random()*3|0),38,()=>{const p=x/W()*2-1;noiseHit(A,{dur:.03,vol:.06,f:rand(2500,6000),q:4,pan:p});if(Math.random()<.3)tone(A,{f:rand(1800,3200),dur:.05,vol:.012,pan:p});});
+const HIRA=[0,2,3,7,8],MAJ=[0,2,4,7,9];
+const chime=(x,p)=>{if(Math.random()>p)return;once('chime',S.mode==='petals'?380:260,()=>{const sc=S.mode==='petals'?HIRA:MAJ,m=(S.mode==='petals'?69:81)+pick(sc)+12*(Math.random()<.3);tone(A,{f:midiHz(m),dur:S.mode==='petals'?1.4:1.1,vol:S.mode==='petals'?.05:.03,type:S.mode==='petals'?'triangle':'sine',pan:x/W()*2-1});if(S.mode==='petals')tone(A,{f:midiHz(m)*2,dur:.4,vol:.015,pan:x/W()*2-1});});};
+function thunder(){if(!A||!S.sound)return;const d=rand(.3,1.4);noiseHit(A,{dur:3.2,vol:.55,filter:'lowpass',f:500,f1:60,buf:'brown',attack:.05,delay:d});tone(A,{f:55,f1:30,dur:2.6,vol:.25,delay:d});noiseHit(A,{dur:.4,vol:.25,filter:'lowpass',f:2200,f1:200,buf:'brown',delay:d});}
+function soundBeds(moving){if(!A)return;if(!S.sound){bed.set(0);hiss.set(0);return;}
+  if(S.mode==='rain'){bed.set(.05+S.amt*.16,2200+S.amt*1800);hiss.set(0);}
+  else if(S.mode==='sand'){bed.set(.02,700);hiss.set(clamp(moving/1500+hiss.kick*.004,0,.09),5200);hiss.kick*=.85;}
+  else if(S.mode==='snow'){bed.set(.025+Math.abs(S.wind)*.05,500+Math.abs(S.wind)*900);hiss.set(0);}
+  else{bed.set(.02+Math.abs(S.wind)*.05,900);hiss.set(0);}}
+
+/* ================= lightning ================= */
+let flash=0,bolt=null,nextBolt=now()+8000;
+function makeBolt(){const pts=[[rand(W()*.1,W()*.9),-10]];let [x,y]=pts[0];const branches=[];while(y<H()*rand(.45,.7)){x+=rand(-40,40);y+=rand(18,40);pts.push([x,y]);if(Math.random()<.18){const b=[[x,y]];let bx=x,by=y;for(let k=0;k<6;k++){bx+=rand(-50,50)+(bx>x?15:-15);by+=rand(12,30);b.push([bx,by]);}branches.push(b);}}return{pts,branches,t:now()};}
+
+/* ================= render ================= */
+let img=null,off=null;
+const SAND=[[242,196,109],[226,176,90],[250,214,140],[205,150,70],[236,186,100]];
+function drawGrains(){if(!img||img.width!==GW||img.height!==GH){off=document.createElement('canvas');off.width=GW;off.height=GH;img=off.getContext('2d').createImageData(GW,GH);}
+  const d=img.data;d.fill(0);for(let c=0,n=GW*GH;c<n;c++){const g=grain[c];if(!g)continue;const o=c*4;
+    if(g===1){const s=SAND[shade[c]%5];d[o]=s[0];d[o+1]=s[1];d[o+2]=s[2];d[o+3]=255;}else{const v=228+(shade[c]%28);d[o]=v;d[o+1]=v+4>255?255:v+4;d[o+2]=255;d[o+3]=245;}}
+  off.getContext('2d').putImageData(img,0,0);ctx.imageSmoothingEnabled=S.mode==='snow';ctx.drawImage(off,0,0,GW*CS,GH*CS);ctx.imageSmoothingEnabled=true;}
+function drawOutline(t){if(!S.glow&&S.mode!=='rain')return;const col=getComputedStyle(document.body).getPropertyValue('--a').trim()||'#5fb8ff';
+  ctx.fillStyle=col;for(let j=1;j<GH-1;j++)for(let i=1;i<GW-1;i++){const c=j*GW+i;if(!body[c]&&!paint[c])continue;if(solid[c-GW]&&solid[c-1]&&solid[c+1])continue;
+    const w=wet[c];const a=(S.glow?.22:0)+Math.min(.8,w*.6);if(a<.03)continue;ctx.globalAlpha=a;ctx.fillRect(i*CS,j*CS,CS,Math.max(1.5,CS*.5));}
+  ctx.globalAlpha=1;}
+function drawPaint(){ctx.fillStyle='rgba(170,220,255,.28)';for(let c=0,n=GW*GH;c<n;c++)if(paint[c]){const i=c%GW,j=c/GW|0;ctx.fillRect(i*CS,j*CS,CS,CS);}
+  ctx.fillStyle='rgba(255,255,255,.5)';for(let c=GW,n=GW*GH;c<n;c++)if(paint[c]&&!paint[c-GW]){const i=c%GW,j=c/GW|0;ctx.fillRect(i*CS,j*CS,CS,1.5);}}
+function drawPetal(x,y,r,s,a){ctx.save();ctx.translate(x,y);ctx.rotate(r);ctx.scale(Math.cos(r*1.7)*.8+.25,1);ctx.globalAlpha=a;ctx.fillStyle='#ffb7d5';ctx.beginPath();ctx.moveTo(0,-6*s);ctx.bezierCurveTo(6*s,-5*s,6*s,4*s,0,7*s);ctx.bezierCurveTo(-6*s,4*s,-6*s,-5*s,0,-6*s);ctx.fill();ctx.fillStyle='#ff8fbf';ctx.beginPath();ctx.moveTo(0,-6*s);ctx.lineTo(1.5*s,-3.5*s);ctx.lineTo(-1.5*s,-3.5*s);ctx.fill();ctx.restore();}
+function render(t,dt){
+  if(S.cam)ctx.clearRect(0,0,W(),H());
+  else{const g=ctx.createLinearGradient(0,0,0,H()),m=S.mode;const top={rain:'#0b1626',sand:'#2a1a0c',snow:'#16243a',petals:'#2a1524'}[m],bot={rain:'#03070d',sand:'#120a04',snow:'#0a111d',petals:'#120810'}[m];g.addColorStop(0,top);g.addColorStop(1,bot);ctx.fillStyle=g;ctx.fillRect(0,0,W(),H());drawStatue();}
+  if(flash>0){ctx.fillStyle=`rgba(200,225,255,${flash*.55})`;ctx.fillRect(0,0,W(),H());}
+  // floor
+  const fy=floorY();ctx.fillStyle={rain:'rgba(90,150,220,.12)',sand:'rgba(242,196,109,.08)',snow:'rgba(220,235,255,.1)',petals:'rgba(255,160,200,.08)'}[S.mode];ctx.fillRect(0,fy,W(),H()-fy);
+  ctx.strokeStyle='rgba(255,255,255,.18)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,fy);ctx.lineTo(W(),fy);ctx.stroke();
+  for(const r of ripples){ctx.strokeStyle=`rgba(170,215,255,${r.a})`;ctx.beginPath();ctx.ellipse(r.x,fy+6,r.r,r.r*.22,0,0,7);ctx.stroke();}
+  drawPaint();drawOutline(t);
+  if(S.mode==='sand'||S.mode==='snow')drawGrains();
+  // particles
+  if(S.mode==='rain'){ctx.strokeStyle='rgba(175,215,255,.5)';ctx.lineWidth=1.1;ctx.beginPath();for(let i=0;i<N;i++){if(st[i]!==0)continue;const k=.022*sz[i];ctx.moveTo(px[i],py[i]);ctx.lineTo(px[i]-vx[i]*k,py[i]-vy[i]*k);}ctx.stroke();
+    ctx.fillStyle='rgba(215,240,255,.95)';for(let i=0;i<N;i++){if(st[i]!==1)continue;ctx.beginPath();ctx.arc(px[i],py[i],1.8,0,7);ctx.fill();}
+    ctx.fillStyle='rgba(200,230,255,.8)';for(const p of splash)ctx.fillRect(p.x,p.y,1.6,1.6);}
+  else if(S.mode==='sand'){for(let i=0;i<N;i++){const s=SAND[(sz[i]|0)%5];ctx.fillStyle=`rgb(${s[0]},${s[1]},${s[2]})`;ctx.fillRect(px[i]-1,py[i]-1,st[i]===3?3:2.2,st[i]===3?3:2.2);}}
+  else if(S.mode==='snow'){ctx.fillStyle='rgba(240,248,255,.9)';for(let i=0;i<N;i++){ctx.globalAlpha=.55+.45*Math.min(1,sz[i]-.6);ctx.beginPath();ctx.arc(px[i],py[i],st[i]===3?1.6:1.2+sz[i]*1.1,0,7);ctx.fill();}ctx.globalAlpha=1;}
+  else{for(let i=0;i<N;i++)drawPetal(px[i],py[i],rot[i],sz[i],st[i]===2&&lf[i]<1.5?lf[i]/1.5:1);}
+  if(bolt&&now()-bolt.t<260){const a=1-(now()-bolt.t)/260;ctx.globalCompositeOperation='lighter';for(const[w,al]of[[8,.15],[3,.5],[1.2,1]]){ctx.strokeStyle=`rgba(210,230,255,${al*a})`;ctx.lineWidth=w;ctx.beginPath();bolt.pts.forEach(([x,y],k)=>k?ctx.lineTo(x,y):ctx.moveTo(x,y));for(const b of bolt.branches)b.forEach(([x,y],k)=>k?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.stroke();}ctx.globalCompositeOperation='source-over';}
+  // umbrella
+  if(mouse.in&&!mouse.down&&mouse.isMouse){const R=umbR();ctx.fillStyle={rain:'#ff5f7a',sand:'#3aa3a3',snow:'#ff7a45',petals:'#7a5cff'}[S.mode];ctx.beginPath();ctx.arc(mouse.x,mouse.y,R,Math.PI,0);ctx.closePath();ctx.fill();ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=1.5;for(let k=1;k<4;k++){ctx.beginPath();ctx.moveTo(mouse.x,mouse.y-R*.98);ctx.quadraticCurveTo(mouse.x+(k-2)*R*.45,mouse.y-R*.5,mouse.x+(k-2)*R*.66,mouse.y);ctx.stroke();}
+    ctx.strokeStyle='#ddd';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(mouse.x,mouse.y);ctx.lineTo(mouse.x,mouse.y+R*.9);ctx.arc(mouse.x+R*.12,mouse.y+R*.9,R*.12,Math.PI,0,true);ctx.stroke();}
+}
+
+/* ================= mouse / touch ================= */
+const mouse={x:0,y:0,in:false,down:false,erase:false,isMouse:true};
+const umbR=()=>Math.min(W(),H())*.085;
+function brush(x,y,v){const r=Math.max(1,Math.round(14/CS)),ci=x/CS|0,cj=y/CS|0;for(let dj=-r;dj<=r;dj++)for(let di=-r;di<=r;di++){if(di*di+dj*dj>r*r)continue;const i=ci+di,j=cj+dj;if(i<0||j<0||i>=GW||j>=GH)continue;paint[j*GW+i]=v;}}
+function line(x0,y0,x1,y1,v){const d=Math.hypot(x1-x0,y1-y0),n=Math.max(1,d/(CS*.8));for(let k=0;k<=n;k++)brush(lerp(x0,x1,k/n),lerp(y0,y1,k/n),v);}
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('pointerdown',e=>{if(!document.body.classList.contains('started'))return;try{cv.setPointerCapture(e.pointerId)}catch{}mouse.down=true;mouse.erase=e.button===2;mouse.isMouse=e.pointerType==='mouse';mouse.x=e.clientX;mouse.y=e.clientY;brush(mouse.x,mouse.y,mouse.erase?0:1);});
+cv.addEventListener('pointermove',e=>{const x=e.clientX,y=e.clientY;mouse.isMouse=e.pointerType==='mouse';if(mouse.down)line(mouse.x,mouse.y,x,y,mouse.erase?0:1);mouse.x=x;mouse.y=y;mouse.in=true;});
+const up=()=>{mouse.down=false;};cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('pointerleave',()=>{mouse.in=false;});
+
+function composeSolid(){if(!S.cam){if(statue)body.set(statue);}else if(!mask)body.fill(0);
+  const n=GW*GH;for(let c=0;c<n;c++)solid[c]=(body[c]|paint[c]);
+  if(mouse.in&&!mouse.down&&mouse.isMouse){const R=umbR(),ci0=Math.max(0,(mouse.x-R)/CS|0),ci1=Math.min(GW-1,(mouse.x+R)/CS|0),cj0=Math.max(0,(mouse.y-R)/CS|0),cj1=Math.min(GH-1,mouse.y/CS|0);
+    for(let j=cj0;j<=cj1;j++)for(let i=ci0;i<=ci1;i++){const x=(i+.5)*CS-mouse.x,y=(j+.5)*CS-mouse.y;if(y<=0&&x*x+y*y<R*R&&x*x+y*y>(R*.82)**2||(y<=0&&y>-CS*1.2&&Math.abs(x)<R))solid[j*GW+i]=1;}}}
+
+/* ================= main ================= */
+let stT=0,moving=0;
+loop((t,dt)=>{
+  if(!GW)hooks.resize();
+  segStep(t);if(S.cam&&mask)buildBodyFromMask();
+  composeSolid();
+  emit(dt);update(dt,t);
+  if(S.mode==='sand'||S.mode==='snow'){moving=caStep();if(S.mode==='sand')moving+=caStep();drainFloor();}
+  for(let c=0,n=GW*GH;c<n;c++)if(wet[c]>0)wet[c]=Math.max(0,wet[c]-dt*.35);
+  if(S.mode==='rain'&&S.thunder&&now()>nextBolt){bolt=makeBolt();flash=1;thunder();nextBolt=now()+rand(9000,24000);}
+  flash=Math.max(0,flash-dt*3.2);
+  render(t,dt);soundBeds(moving);
+  if(t-stT>500){stT=t;let held=0;if(S.mode==='sand'||S.mode==='snow'){for(let c=0,n=GW*GH-GW*8;c<n;c++){if(!grain[c])continue;for(let k=1;k<=8;k++){const b=c+k*GW;if(body[b]){held++;break;}if(!grain[b])break;}}}
+    else if(S.mode==='petals'){for(let i=0;i<N;i++)if(st[i]===2&&py[i]<floorY()-CS*2)held++;}
+    const what={rain:`${catches} raindrops hit you`,sand:`you're holding ${held} grains`,snow:`${held} snowflakes resting on you`,petals:`${held} petals resting on you`}[S.mode];
+    status(S.cam&&!mask&&seg?'finding you…':what);}
+});
+
+/* ================= ui ================= */
+function prefill(){if(S.mode==='sand')return;const n=target()*.8;for(let k=0;k<n;k++){emitOne();const i=N-1;if(i>=0)py[i]=rand(-H()*.1,floorY()-CS*2);}}
+function setMode(m){S.mode=m;document.body.dataset.mode=m;$$('#modes .btn').forEach(b=>b.classList.toggle('on',b.dataset.m===m));N=0;splash.length=0;ripples.length=0;grain.fill(0);wet.fill(0);catches=0;prefill();
+  toast({rain:'monsoon ✦ let it run off your shoulders',sand:'sand ✦ cup your hands, lift your arms to throw it',snow:'snow ✦ hold out your palms and wait',petals:'sakura ✦ petals rest wherever you are still'}[m]);}
+$('#modes').onclick=e=>{const b=e.target.closest('[data-m]');if(b)setMode(b.dataset.m);};
+$('#amt').oninput=e=>S.amt=+e.target.value;$('#wind').oninput=e=>S.wind=+e.target.value;
+$('#bThunder').onclick=()=>{S.thunder=!S.thunder;$('#bThunder').classList.toggle('on',S.thunder);$('#bThunder').textContent='thunder: '+(S.thunder?'on':'off');if(S.thunder)nextBolt=now()+1500;};
+$('#bGlow').onclick=()=>{S.glow=!S.glow;$('#bGlow').classList.toggle('on',S.glow);$('#bGlow').textContent='outline: '+(S.glow?'on':'off');};
+$('#bClear').onclick=()=>{grain.fill(0);paint.fill(0);N=0;wet.fill(0);toast('cleared');};
+$('#bSnd').onclick=()=>{S.sound=!S.sound;$('#bSnd').textContent='sound: '+(S.sound?'on':'off');A&&A.setMuted(!S.sound);};
+$('#dimR').oninput=e=>document.body.style.setProperty('--dim',e.target.value);document.body.style.setProperty('--dim',.35);
+keys({'1':()=>setMode('rain'),'2':()=>setMode('sand'),'3':()=>setMode('snow'),'4':()=>setMode('petals'),t:()=>$('#bThunder').click(),o:()=>$('#bGlow').click(),c:()=>$('#bClear').click()});
+
+startCard(async cam=>{
+  initAudio();try{await A.ac.resume();}catch{}
+  prefill();
+  if(!cam){status('mouse / touch mode');toast('your mouse is an umbrella · drag to paint glass shelves',3500);return;}
+  const r=await setupVision(video,{seg:true,label:'body tracking'});seg=r.seg;S.cam=!!(r.stream&&seg);
+  if(r.stream&&!seg)S.cam=false;
+  if(seg)toast('step back so your shoulders are in view ✦',3800);
+});
+status('press start');
+}
+</script>
+</body>
+</html>

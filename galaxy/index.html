@@ -111,10 +111,10 @@ function makeBody(x,y,vx,vy,r,kind,opts={}){const K=KIND[kind],b={x,y,vx,vy,r,ki
   if(kind==='rocky')b.craters=Array.from({length:4},()=>({a:rand(0,6.28),d:rand(0,.6),s:rand(.12,.25)}));
   b.col=b.pal[0];bodies.push(b);return b;}
 const circV=(x,y)=>{const r=Math.hypot(x,y)||1,v=Math.sqrt(star.gm/r);return[-y/r*v,x/r*v];};
-function solar(){bodies=bodies.filter(b=>b.kind==='asteroid');
+function solar(quiet){bodies=bodies.filter(b=>b.kind==='asteroid');
   const P=[['Mercury',62,4,'rocky',['#a8a29a','#8c857d','#c4bdb4']],['Venus',96,6.5,'rocky',['#e8cf98','#d9b878','#f3e2b8']],['Earth',134,7,'ocean',null],['Mars',176,5,'rocky',['#c9593a','#a8452c','#e07a55']],['Jupiter',250,19,'gas',['#e3b884','#c98a5a','#f2dcb6']],['Saturn',320,16,'gas',['#ead6a2','#cdb27a','#f5e8c4']],['Uranus',385,11,'ice',['#a9ecf0','#7fd6df','#d6fbff']],['Neptune',440,11,'ocean',['#3e63dd','#2d4fc0','#6f8fff']]];
   for(const[n,r,s,k,pal]of P){const a=rand(0,6.28),x=Math.cos(a)*r,y=Math.sin(a)*r,[vx,vy]=circV(x,y);const b=makeBody(x,y,vx,vy,s,k,{name:n,pal:pal||undefined,ring:n==='Saturn'});if(n==='Neptune'){b.blobs=[];}if(n==='Earth')b.blobs=Array.from({length:5},()=>({a:rand(0,6.28),d:rand(.1,.7),s:rand(.25,.5),c:pick(KIND.ocean.land)}));}
-  toast('our solar system, squeezed into your hands');}
+  if(quiet!==true)toast('our solar system, squeezed into your hands');}
 function belt(){for(let i=0;i<140;i++){const a=rand(0,6.28),r=rand(275,305),x=Math.cos(a)*r,y=Math.sin(a)*r,[vx,vy]=circV(x,y),f=rand(.97,1.03);makeBody(x,y,vx*f,vy*f,rand(1,2.4),'asteroid',{name:'asteroid'});}toast('asteroid belt ✦ try a black hole');}
 function comet(){const a=rand(0,6.28),r=900,x=Math.cos(a)*r,y=Math.sin(a)*r,[vx,vy]=circV(x,y);const b=makeBody(x,y,vx*.35-x/r*80,vy*.35-y/r*80,3,'comet',{name:pick(['Halley','Hale-Bopp','Neowise','Tsuchinshan','Swift-Tuttle'])});b.comet=true;toast(`comet ${b.name} incoming`);sWhoosh();}
 function chaos(){for(let i=0;i<12;i++){const r=rand(90,460),a=rand(0,6.28),x=Math.cos(a)*r,y=Math.sin(a)*r,[vx,vy]=circV(x,y),f=rand(.75,1.2);const s=rand(3,14);makeBody(x,y,vx*f,vy*f,s,kindFor(s));}}
@@ -332,7 +332,7 @@ $('#bSnd').onclick=()=>{S.sound=!S.sound;$('#bSnd').textContent='sound: '+(S.sou
 $('#dimR').oninput=e=>document.body.style.setProperty('--dim',e.target.value);document.body.style.setProperty('--dim',.72);
 keys({n:supernova,m:()=>$('#bMusic').click(),g:()=>$('#bChaos').click(),c:()=>$('#bClear').click(),s:solar,b:belt,k:comet,r:recenter});
 
-solar();
+solar(true);
 startCard(async cam=>{
   initAudio();try{await A.ac.resume();}catch{}
   if(!cam){status('mouse / touch mode');return;}
